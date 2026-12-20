@@ -1,0 +1,148 @@
+name: Stambha Notebook AMD Recovery experiment
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/stambha-notebook-amd-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: garvitsurana271/stambha
+          ref: e747ee472323190275e46af5f569632d0e00508b
+      - name: Build app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(bash guest/stela-app/build.sh | tee /dev/stderr | tail -1)"
+          test -f "$app/Contents/Info.plist"
+          tar -C "$(dirname "$app")" -cf Stela.app.tar Stela.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notebook-amd-stela-app
+          path: Stela.app.tar
+          if-no-files-found: error
+  efi:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: garvitsurana271/stambha
+          ref: e747ee472323190275e46af5f569632d0e00508b
+      - name: Force recovery for installed macOS boot (experimental)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'from pathlib import Path; p=Path("crates/stela-boot/src/selection.rs"); s=p.read_text(); needle='"'"'            // A boot volume on an external disk boots from that disk.\n'"'"'; patch='"'"'            if matches!(selection.target, boot_selection::Target::MacOs { .. }) {\n                selection.target = boot_selection::Target::PairedRecovery;\n                selection.bundle_repair = false;\n                output::arguments(format_args!("EXPERIMENT: request paired Recovery instead of macOS\\n"));\n            }\n'"'"'; assert s.count(needle)==1; p.write_text(s.replace(needle, patch+needle, 1))'
+          grep -n -A5 'EXPERIMENT: request paired Recovery' crates/stela-boot/src/selection.rs
+      - name: Add experimental ACPI patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'RnJvbSAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIE1vbiBTZXAgMTcgMDA6MDA6MDAgMjAwMQpGcm9tOiBOb3RlYm9vayBjb21wYXRpYmlsaXR5IGNvbnRyaWJ1dG9ycyA8bm90ZWJvb2tAZXhhbXBsZS5pbnZhbGlkPgpEYXRlOiBUaHUsIDE3IERlYyAyMDI2IDAwOjAwOjAwICswMDAwClN1YmplY3Q6IFtQQVRDSF0gQUNQSUNBOiByZWZ1c2UgUmVnaW9uRmllbGQgd2l0aCBtaXNzaW5nIHJlZ2lvbiBvYmplY3QKCkZhaWwgc2FmZWx5IHJhdGhlciB0aGFuIGRlcmVmZXJlbmNlIGFuIHVuYXR0YWNoZWQgcmVnaW9uLgpFeHBlcmltZW50YWw6IGhhcmR3YXJlIHZhbGlkYXRpb24gaXMgc3RpbGwgcmVxdWlyZWQuCgotLS0KLS0tIGEvZHJpdmVycy9hY3BpL2FjcGljYS9leHByZXAuYworKysgYi9kcml2ZXJzL2FjcGkvYWNwaWNhL2V4cHJlcC5jCkBAIC00MzEsNiArNDMxLDE1IEBACiAJCW9ial9kZXNjLT5maWVsZC5yZWdpb25fb2JqID0KIAkJICAgIGFjcGlfbnNfZ2V0X2F0dGFjaGVkX29iamVjdChpbmZvLT5yZWdpb25fbm9kZSk7CiAKKwkJLyogTm90ZWJvb2sgY29tcGF0aWJpbGl0eTogYW4gdW5yZXNvbHZlZCBPcGVyYXRpb25SZWdpb24gbXVzdCBub3QKKwkJICogYmUgZGVyZWZlcmVuY2VkIHdoaWxlIGxvYWRpbmcgYW4gQU1MIGZpZWxkLiBGYWlsIHRoaXMgZmllbGQKKwkJICogY2xlYW5seTsgZG8gbm90IGZhYnJpY2F0ZSBhIHJlZ2lvbiBvciBhY2Nlc3MgZmlybXdhcmUgaGFyZHdhcmUuICovCisJCWlmICghb2JqX2Rlc2MtPmZpZWxkLnJlZ2lvbl9vYmopIHsKKwkJCUFDUElfRVJST1IoKEFFX0lORk8sICJSZWdpb25GaWVsZCBoYXMgbm8gYXR0YWNoZWQgT3BlcmF0aW9uUmVnaW9uIG9iamVjdCIpKTsKKwkJCWFjcGlfdXRfZGVsZXRlX29iamVjdF9kZXNjKG9ial9kZXNjKTsKKwkJCXJldHVybl9BQ1BJX1NUQVRVUyhBRV9BTUxfTk9fT1BFUkFORCk7CisJCX0KKwogCQkvKiBGaWVsZHMgc3BlY2lmaWMgdG8gZ2VuZXJpY19zZXJpYWxfYnVzIGZpZWxkcyAqLwogCiAJCW9ial9kZXNjLT5maWVsZC5hY2Nlc3NfbGVuZ3RoID0gaW5mby0+YWNjZXNzX2xlbmd0aDsK' | base64 -d > third_party/patches/linux/0246-notebook-acpi-region-null.patch
+          sha256sum third_party/patches/linux/0246-notebook-acpi-region-null.patch
+          git config --global user.name 'Notebook Build'
+          git config --global user.email 'notebook-build@users.noreply.github.com'
+      - name: Install toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo 'deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev libclang-cpp21-dev glslang-tools ninja-build
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          rustup toolchain install
+      - name: Build SPIR-V libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/spirv.sh .tools/spirv
+          echo "PKG_CONFIG_PATH=$PWD/.tools/spirv/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: notebook-amd-stela-app
+          path: app
+      - name: Unpack app
+        run: |
+          tar -C app -xf app/Stela.app.tar
+          echo "STELA_APP=$PWD/app/Stela.app" >> "$GITHUB_ENV"
+      - name: Fetch and verify patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask gpu fetch
+          git -C third_party/linux log --format=%s -250 | grep -F 'ACPICA: refuse RegionField with missing region object'
+      - name: Build experimental AMD EFI
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset STELA_RELEASE
+          cargo xtask boot build --release
+          echo "Mesa linked drivers:"
+          cat target/gpu/nvk/vulkan-drivers
+          grep -Fx amd target/gpu/nvk/vulkan-drivers
+          efi=target/boot/x86_64-unknown-uefi/release/stela-deploy.efi
+          test "$(head -c 2 "$efi")" = MZ
+          mkdir -p output
+          cp "$efi" output/stela.efi
+          sha256sum output/stela.efi | tee output/SHA256SUMS-EFI.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notebook-amd-efi-experimental
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
+  windows:
+    needs: efi
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: garvitsurana271/stambha
+          ref: e747ee472323190275e46af5f569632d0e00508b
+      - name: Prepare tools
+        shell: bash
+        run: |
+          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+      - uses: actions/download-artifact@v4
+        with:
+          name: notebook-amd-efi-experimental
+          path: efi
+      - name: Build and verify Windows EXE
+        shell: bash
+        run: |
+          set -euo pipefail
+          export STELA_EFI="$PWD/efi/stela.efi"
+          cargo build --release --locked -p stela-cli --target x86_64-pc-windows-msvc
+          mkdir -p output
+          cp target/x86_64-pc-windows-msvc/release/stambha.exe output/
+          cp efi/stela.efi output/
+          output/stambha.exe --version
+          output/stambha.exe create --help > /dev/null
+          python -c 'import sys; sys.exit(open(sys.argv[1], "rb").read() not in open(sys.argv[2], "rb").read())' output/stela.efi output/stambha.exe
+          sha256sum output/stambha.exe output/stela.efi > output/SHA256SUMS.txt
+          cp LICENSE NOTICE output/
+          cp -R LICENSES output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stambha-notebook-amd-windows-experimental
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
