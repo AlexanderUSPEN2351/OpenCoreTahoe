@@ -1,0 +1,30 @@
+name: Stambha log research
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run analyzer tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Analyze log without uploading raw lines
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f logs/boot.log || { echo 'Missing logs/boot.log'; exit 1; }
+          python3 tools/analyze.py logs/boot.log --output report
+          echo 'Report generated. Raw log is not in the artifact; it remains in the repository.'
+      - name: Upload aggregated report
+        uses: actions/upload-artifact@v4
+        with:
+          name: stambha-log-report
+          path: report/
+          if-no-files-found: error
+          retention-days: 7
