@@ -1,0 +1,133 @@
+name: Stambha Beta 2 AMD RADV stability candidate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/stambha-beta2-amd-radv.yml'
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: garvitsurana271/stambha
+          ref: 69a99654a245244330816bcb7a8ceac793785336
+      - name: Build app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(bash guest/stela-app/build.sh | tee /dev/stderr | tail -1)"
+          test -f "$app/Contents/Info.plist"
+          tar -C "$(dirname "$app")" -cf Stela.app.tar Stela.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta2-amd-stela-app
+          path: Stela.app.tar
+          if-no-files-found: error
+  efi:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: garvitsurana271/stambha
+          ref: 69a99654a245244330816bcb7a8ceac793785336
+      - name: Add experimental ACPI patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'RnJvbSAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIE1vbiBTZXAgMTcgMDA6MDA6MDAgMjAwMQpGcm9tOiBOb3RlYm9vayBjb21wYXRpYmlsaXR5IGNvbnRyaWJ1dG9ycyA8bm90ZWJvb2tAZXhhbXBsZS5pbnZhbGlkPgpEYXRlOiBUaHUsIDE3IERlYyAyMDI2IDAwOjAwOjAwICswMDAwClN1YmplY3Q6IFtQQVRDSF0gQUNQSUNBOiByZWZ1c2UgUmVnaW9uRmllbGQgd2l0aCBtaXNzaW5nIHJlZ2lvbiBvYmplY3QKCkZhaWwgc2FmZWx5IHJhdGhlciB0aGFuIGRlcmVmZXJlbmNlIGFuIHVuYXR0YWNoZWQgcmVnaW9uLgpFeHBlcmltZW50YWw6IGhhcmR3YXJlIHZhbGlkYXRpb24gaXMgc3RpbGwgcmVxdWlyZWQuCgotLS0KLS0tIGEvZHJpdmVycy9hY3BpL2FjcGljYS9leHByZXAuYworKysgYi9kcml2ZXJzL2FjcGkvYWNwaWNhL2V4cHJlcC5jCkBAIC00MzEsNiArNDMxLDE1IEBACiAJCW9ial9kZXNjLT5maWVsZC5yZWdpb25fb2JqID0KIAkJICAgIGFjcGlfbnNfZ2V0X2F0dGFjaGVkX29iamVjdChpbmZvLT5yZWdpb25fbm9kZSk7CiAKKwkJLyogTm90ZWJvb2sgY29tcGF0aWJpbGl0eTogYW4gdW5yZXNvbHZlZCBPcGVyYXRpb25SZWdpb24gbXVzdCBub3QKKwkJICogYmUgZGVyZWZlcmVuY2VkIHdoaWxlIGxvYWRpbmcgYW4gQU1MIGZpZWxkLiBGYWlsIHRoaXMgZmllbGQKKwkJICogY2xlYW5seTsgZG8gbm90IGZhYnJpY2F0ZSBhIHJlZ2lvbiBvciBhY2Nlc3MgZmlybXdhcmUgaGFyZHdhcmUuICovCisJCWlmICghb2JqX2Rlc2MtPmZpZWxkLnJlZ2lvbl9vYmopIHsKKwkJCUFDUElfRVJST1IoKEFFX0lORk8sICJSZWdpb25GaWVsZCBoYXMgbm8gYXR0YWNoZWQgT3BlcmF0aW9uUmVnaW9uIG9iamVjdCIpKTsKKwkJCWFjcGlfdXRfZGVsZXRlX29iamVjdF9kZXNjKG9ial9kZXNjKTsKKwkJCXJldHVybl9BQ1BJX1NUQVRVUyhBRV9BTUxfTk9fT1BFUkFORCk7CisJCX0KKwogCQkvKiBGaWVsZHMgc3BlY2lmaWMgdG8gZ2VuZXJpY19zZXJpYWxfYnVzIGZpZWxkcyAqLwogCiAJCW9ial9kZXNjLT5maWVsZC5hY2Nlc3NfbGVuZ3RoID0gaW5mby0+YWNjZXNzX2xlbmd0aDsK' | base64 -d > third_party/patches/linux/0246-notebook-acpi-region-null.patch
+          sha256sum third_party/patches/linux/0246-notebook-acpi-region-null.patch
+          git config --global user.name 'Notebook Build'
+          git config --global user.email 'notebook-build@users.noreply.github.com'
+      - name: Install toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo 'deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev libclang-cpp21-dev glslang-tools ninja-build
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          rustup toolchain install
+      - name: Run GPU service mock tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p stela-driver-gpu --features metal metal::service::tests::lifecycle -- --nocapture
+          cargo test --locked -p stela-driver-gpu --features metal metal::service::tests::display -- --nocapture
+      - name: Build SPIR-V libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/spirv.sh .tools/spirv
+          echo "PKG_CONFIG_PATH=$PWD/.tools/spirv/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: beta2-amd-stela-app
+          path: app
+      - name: Unpack app
+        run: |
+          tar -C app -xf app/Stela.app.tar
+          echo "STELA_APP=$PWD/app/Stela.app" >> "$GITHUB_ENV"
+      - name: Add RADV stability patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' 'RnJvbSAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIE1vbiBTZXAgMTcgMDA6MDA6MDAgMjAwMQpGcm9tOiBTdGVsYSBsb2NhbCBkaWFnbm9zdGljcyA8c3RlbGEtbG9jYWxAZXhhbXBsZS5pbnZhbGlkPgpEYXRlOiBTdW4sIDEzIERlYyAyMDI2IDAwOjAwOjAwICswMDAwClN1YmplY3Q6IFtQQVRDSF0gcmFkdjogcHJlc2VydmUgbnVsbCBhZnRlciBhIGZhaWxlZCBob3N0IG1hcAoKS2VlcCBhIGZhaWxlZCBob3N0IG1hcCBudWxsIHJhdGhlciB0aGFuIGFwcGx5aW5nIHBvaW50ZXIgYXJpdGhtZXRpYyB0byBpdC4KRXhwZXJpbWVudGFsIHN0YWJpbGl0eSBmaXg7IGl0IGRvZXMgbm90IGZpeCB0aGUgY2F1c2Ugb2YgbWFwIGZhaWx1cmUuCgotLS0KLS0tIGEvc3JjL2FtZC92dWxrYW4vcmFkdl9pbWFnZS5jCisrKyBiL3NyYy9hbWQvdnVsa2FuL3JhZHZfaW1hZ2UuYwpAQCAtMTgxOSw4ICsxODE5LDEwIEBACiAgICBpbWFnZS0+YmluZGluZ3NbYmluZF9pZHhdLmFkZHIgPSBhZGRyICsgb2Zmc2V0OwogICAgaW1hZ2UtPmJpbmRpbmdzW2JpbmRfaWR4XS5yYW5nZSA9IHJhbmdlOwogCi0gICBpZiAoaW1hZ2UtPnZrLnVzYWdlICYgVktfSU1BR0VfVVNBR0VfMl9IT1NUX1RSQU5TRkVSX0JJVF9LSFIpCi0gICAgICBpbWFnZS0+YmluZGluZ3NbYmluZF9pZHhdLmhvc3RfcHRyID0gKHVpbnQ4X3QgKilyYWR2X2J1ZmZlcl9tYXAoZGV2aWNlLT53cywgYm8pICsgb2Zmc2V0OworICAgaWYgKGltYWdlLT52ay51c2FnZSAmIFZLX0lNQUdFX1VTQUdFXzJfSE9TVF9UUkFOU0ZFUl9CSVRfS0hSKSB7CisgICAgICB1aW50OF90ICptYXAgPSByYWR2X2J1ZmZlcl9tYXAoZGV2aWNlLT53cywgYm8pOworICAgICAgaW1hZ2UtPmJpbmRpbmdzW2JpbmRfaWR4XS5ob3N0X3B0ciA9IG1hcCA/IG1hcCArIG9mZnNldCA6IE5VTEw7CisgICB9CiAKICAgIHJhZHZfcm12X2xvZ19pbWFnZV9iaW5kKGRldmljZSwgYmluZF9pZHgsIHJhZHZfaW1hZ2VfdG9faGFuZGxlKGltYWdlKSk7CiAK' | base64 -d > third_party/patches/mesa/0051-radv-preserve-null-host-map.patch
+          sha256sum third_party/patches/mesa/0051-radv-preserve-null-host-map.patch
+      - name: Fetch and verify patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask gpu fetch
+          git -C third_party/linux log --format=%s -250 | grep -F 'ACPICA: refuse RegionField with missing region object'
+          test "$(git -C third_party/mesa log -1 --format=%s)" = 'radv: preserve null after a failed host map'
+          mkdir -p /tmp/stela-radv-model
+          git -C third_party/mesa show HEAD^:src/amd/vulkan/radv_image.c > /tmp/stela-radv-model/radv_image.original.c
+          cp third_party/mesa/src/amd/vulkan/radv_image.c /tmp/stela-radv-model/radv_image.fixed.c
+          cp third_party/mesa/src/amd/vulkan/radv_host_image_copy.c /tmp/stela-radv-model/radv_host_image_copy.stela.c
+          echo '1a0f0995484a70a3e30141d0f25b735e9416af4bce63c454f1efdc70d2677268  /tmp/stela-radv-model/radv_image.original.c' | sha256sum -c -
+          echo '2030095056def631eb0e95c900f6b80312733e8d11ab0f6cd23d9242d91e28f2  /tmp/stela-radv-model/radv_image.fixed.c' | sha256sum -c -
+          printf '%s' 'ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCBzdWJwcm9jZXNzLCB0ZW1wZmlsZQpiYXNlPVBhdGgoX19maWxlX18pLnBhcmVudApvbGQ9KGJhc2UvJ3JhZHZfaW1hZ2Uub3JpZ2luYWwuYycpLnJlYWRfdGV4dCgpCm5ldz0oYmFzZS8ncmFkdl9pbWFnZS5maXhlZC5jJykucmVhZF90ZXh0KCkKYT0nICAgaWYgKGltYWdlLT52ay51c2FnZSAmIFZLX0lNQUdFX1VTQUdFXzJfSE9TVF9UUkFOU0ZFUl9CSVRfS0hSKScKYj0nXG5cbiAgIHJhZHZfcm12X2xvZ19pbWFnZV9iaW5kJwpvbGQ9b2xkW29sZC5pbmRleChhLG9sZC5pbmRleCgncmFkdl9iaW5kX2ltYWdlX21lbW9yeSgnKSk6XTtvbGQ9b2xkWzpvbGQuaW5kZXgoYildCm5ldz1uZXdbbmV3LmluZGV4KGEsbmV3LmluZGV4KCdyYWR2X2JpbmRfaW1hZ2VfbWVtb3J5KCcpKTpdO25ldz1uZXdbOm5ldy5pbmRleChiKV0KdGVtcGxhdGU9JycnI2luY2x1ZGUgPHN0ZGludC5oPgojaW5jbHVkZSA8c3RkaW8uaD4KI2luY2x1ZGUgPHN0ZGxpYi5oPgojaW5jbHVkZSA8c3RkZGVmLmg+CiNkZWZpbmUgVktfSU1BR0VfVVNBR0VfMl9IT1NUX1RSQU5TRkVSX0JJVF9LSFIgMQpzdHJ1Y3QgcmFkZW9uX3dpbnN5c19ibyB7IHVuc2lnbmVkIGNoYXIgKm1hcDsgfTsKc3RydWN0IHJhZHZfZGV2aWNlIHsgdm9pZCAqd3M7IH07CnN0cnVjdCByYWR2X2ltYWdlIHsgc3RydWN0IHsgaW50IHVzYWdlOyB9IHZrOyBzdHJ1Y3QgeyB1bnNpZ25lZCBjaGFyICpob3N0X3B0cjsgfSBiaW5kaW5nc1sxXTsgfTsKc3RhdGljIHZvaWQgKnJhZHZfYnVmZmVyX21hcCh2b2lkICp3cywgc3RydWN0IHJhZGVvbl93aW5zeXNfYm8gKmJvKSB7ICh2b2lkKXdzOyByZXR1cm4gYm8tPm1hcDsgfQpzdGF0aWMgdm9pZCBiaW5kX29sZChzdHJ1Y3QgcmFkdl9kZXZpY2UgKmRldmljZSwgc3RydWN0IHJhZHZfaW1hZ2UgKmltYWdlLCB1bnNpZ25lZCBiaW5kX2lkeCwgc3RydWN0IHJhZGVvbl93aW5zeXNfYm8gKmJvLCBzaXplX3Qgb2Zmc2V0KSB7Ck9MRAp9CnN0YXRpYyB2b2lkIGJpbmRfbmV3KHN0cnVjdCByYWR2X2RldmljZSAqZGV2aWNlLCBzdHJ1Y3QgcmFkdl9pbWFnZSAqaW1hZ2UsIHVuc2lnbmVkIGJpbmRfaWR4LCBzdHJ1Y3QgcmFkZW9uX3dpbnN5c19ibyAqYm8sIHNpemVfdCBvZmZzZXQpIHsKTkVXCn0KaW50IG1haW4odm9pZCkgewogc3RydWN0IHJhZHZfZGV2aWNlIGRldmljZT17MH07IHN0cnVjdCByYWR2X2ltYWdlIGltYWdlPXsudms9ezF9fTsKIHN0cnVjdCByYWRlb25fd2luc3lzX2JvIGJvPXswfTsKIGJpbmRfb2xkKCZkZXZpY2UsJmltYWdlLDAsJmJvLDB4YzAwMDApOwogcHJpbnRmKCJvcmlnaW5hbF9mYWlsZWRfbWFwX25vbnplcm9fb2Zmc2V0PSVwXFxuIiwodm9pZCAqKWltYWdlLmJpbmRpbmdzWzBdLmhvc3RfcHRyKTsKIGJpbmRfbmV3KCZkZXZpY2UsJmltYWdlLDAsJmJvLDB4YzAwMDApOwogaWYoaW1hZ2UuYmluZGluZ3NbMF0uaG9zdF9wdHIgIT0gTlVMTCkgcmV0dXJuIDE7CiBwdXRzKCJQQVNTIGZpeGVkIGZhaWxlZCBtYXBwaW5nIHdpdGggbm9uemVybyBvZmZzZXQgcmVtYWlucyBOVUxMIik7CiB1bnNpZ25lZCBjaGFyIGJ1ZmZlclsxMjhdPXswfTsgYm8ubWFwPWJ1ZmZlcjsKIGJpbmRfbmV3KCZkZXZpY2UsJmltYWdlLDAsJmJvLDI0KTsKIGlmKGltYWdlLmJpbmRpbmdzWzBdLmhvc3RfcHRyICE9IGJ1ZmZlcisyNCkgcmV0dXJuIDI7CiBwdXRzKCJQQVNTIGZpeGVkIHN1Y2Nlc3NmdWwgbWFwcGluZyBwcmVzZXJ2ZXMgdGhlIGNvcnJlY3Qgb2Zmc2V0Iik7CiBiby5tYXA9TlVMTDsgYmluZF9uZXcoJmRldmljZSwmaW1hZ2UsMCwmYm8sMCk7CiBpZihpbWFnZS5iaW5kaW5nc1swXS5ob3N0X3B0ciAhPSBOVUxMKSByZXR1cm4gMzsKIHB1dHMoIlBBU1MgZml4ZWQgemVybyBvZmZzZXQgYW5kIGZhaWxlZCBtYXAgcmVtYWlucyBOVUxMIik7CiByZXR1cm4gMDsKfQonJycucmVwbGFjZSgnT0xEJyxvbGQpLnJlcGxhY2UoJ05FVycsbmV3KQp3aXRoIHRlbXBmaWxlLlRlbXBvcmFyeURpcmVjdG9yeSgpIGFzIHQ6CiBwPVBhdGgodCk7IChwLyd0ZXN0LmMnKS53cml0ZV90ZXh0KHRlbXBsYXRlKQogZm9yIG9wdCBpbiBbJy1PMCcsJy1PMiddOgogIHN1YnByb2Nlc3MucnVuKFsnY2MnLCctc3RkPWMxMScsb3B0LCctV2FsbCcsJy1XZXh0cmEnLCctV2Vycm9yJyxzdHIocC8ndGVzdC5jJyksJy1vJyxzdHIocC8ndGVzdCcpXSxjaGVjaz1UcnVlKQogIHByaW50KCctLS0nLG9wdCxmbHVzaD1UcnVlKTtzdWJwcm9jZXNzLnJ1bihbc3RyKHAvJ3Rlc3QnKV0sY2hlY2s9VHJ1ZSkKcHJpbnQoJ0xJTUlUOiBpc29sYXRlZCBleHRyYWN0ZWQgY29kZSB3aXRoIHN0dWIgbWFwLCBubyBNZXNhIGJ1aWxkLCBWdWxrYW4gb3IgQU1EIGhhcmR3YXJlJykK' | base64 -d > /tmp/stela-radv-model/test_mapping.py
+          printf '%s' 'ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCBzdWJwcm9jZXNzLHRlbXBmaWxlCnJvb3Q9UGF0aChfX2ZpbGVfXykucGFyZW50CmNvcHk9KHJvb3QvJ3JhZHZfaG9zdF9pbWFnZV9jb3B5LnN0ZWxhLmMnKS5yZWFkX3RleHQoKQpzdGFydD1jb3B5LmluZGV4KCdWS0FQSV9BVFRSIFZrUmVzdWx0IFZLQVBJX0NBTExcbnJhZHZfQ29weU1lbW9yeVRvSW1hZ2VFWFQnKQplbmQ9Y29weS5pbmRleCgnXG5WS0FQSV9BVFRSJyxzdGFydCsxKQplbnRyeT1jb3B5W3N0YXJ0OmVuZF0Kb3JpZz0ocm9vdC8ncmFkdl9pbWFnZS5vcmlnaW5hbC5jJykucmVhZF90ZXh0KCkKcGF0Y2g9KFBhdGgoX19maWxlX18pLnBhcmVudC8ncmFkdl9pbWFnZS5maXhlZC5jJykucmVhZF90ZXh0KCkKZGVmIHNuaXBwZXQocyk6CiBhPXMuaW5kZXgoJyAgIGlmIChpbWFnZS0+dmsudXNhZ2UgJiBWS19JTUFHRV9VU0FHRV8yX0hPU1RfVFJBTlNGRVJfQklUX0tIUiknLHMuaW5kZXgoJ3JhZHZfYmluZF9pbWFnZV9tZW1vcnkoJykpO3JldHVybiBzW2E6cy5pbmRleCgnXG5cbiAgIHJhZHZfcm12X2xvZ19pbWFnZV9iaW5kJyxhKV0KdGVtcGxhdGU9cicnJwojaW5jbHVkZSA8c3RkaW50Lmg+CiNpbmNsdWRlIDxzdGRkZWYuaD4KI2luY2x1ZGUgPHN0ZGJvb2wuaD4KI2luY2x1ZGUgPHN0ZGlvLmg+CiNkZWZpbmUgVktBUElfQVRUUgojZGVmaW5lIFZLQVBJX0NBTEwKI2RlZmluZSBWS19GUk9NX0hBTkRMRSh0eXBlLCBuYW1lLCBvYmopIHN0cnVjdCB0eXBlICpuYW1lID0gb2JqCiNkZWZpbmUgVktfSU1BR0VfVVNBR0VfMl9IT1NUX1RSQU5TRkVSX0JJVF9LSFIgMQojZGVmaW5lIFZLX0VSUk9SX01FTU9SWV9NQVBfRkFJTEVEIC01CiNkZWZpbmUgVktfRVJST1JfSU5JVElBTElaQVRJT05fRkFJTEVEIC0zCiNkZWZpbmUgVktfU1VDQ0VTUyAwCnR5cGVkZWYgaW50IFZrUmVzdWx0OwpzdHJ1Y3QgcmFkdl9kZXZpY2UgeyB2b2lkICp3czsgfTsKc3RydWN0IHJhZGVvbl93aW5zeXNfYm8geyB1bnNpZ25lZCBjaGFyICptYXA7IH07CnN0cnVjdCByYWRlb25fc3VyZiB7IGludCBwbGFjZWhvbGRlcjsgfTsKc3RydWN0IHJhZHZfaW1hZ2UgeyBzdHJ1Y3QgeyBpbnQgdXNhZ2U7IH0gdms7IHN0cnVjdCB7IHVuc2lnbmVkIGNoYXIgKmhvc3RfcHRyOyB9IGJpbmRpbmdzWzFdOyBzdHJ1Y3QgeyBzdHJ1Y3QgcmFkZW9uX3N1cmYgc3VyZmFjZTsgfSBwbGFuZXNbMV07IH07CnR5cGVkZWYgc3RydWN0IHJhZHZfZGV2aWNlICpWa0RldmljZTsKc3RydWN0IHJhZHZfcGh5c2ljYWxfZGV2aWNlIHsgdm9pZCAqYWRkcmxpYjsgaW50IGluZm87IH07CnN0cnVjdCBhY19zdXJmX2luZm8geyBpbnQgcGxhY2Vob2xkZXI7IH07CnN0cnVjdCBhY19zdXJmYWNlX2NvcHlfcmVnaW9uIHsgY29uc3Qgdm9pZCAqc3VyZmFjZTsgfTsKdHlwZWRlZiBzdHJ1Y3QgeyB2b2lkICpwSG9zdFBvaW50ZXI7IHVpbnQzMl90IG1lbW9yeVJvd0xlbmd0aCwgbWVtb3J5SW1hZ2VIZWlnaHQ7IGludCBpbWFnZVN1YnJlc291cmNlLCBpbWFnZU9mZnNldCwgaW1hZ2VFeHRlbnQ7IH0gVmtNZW1vcnlUb0ltYWdlQ29weTsKdHlwZWRlZiBzdHJ1Y3QgeyBzdHJ1Y3QgcmFkdl9pbWFnZSAqZHN0SW1hZ2U7IHVpbnQzMl90IHJlZ2lvbkNvdW50OyBjb25zdCBWa01lbW9yeVRvSW1hZ2VDb3B5ICpwUmVnaW9uczsgaW50IGZsYWdzOyB9IFZrQ29weU1lbW9yeVRvSW1hZ2VJbmZvOwpzdGF0aWMgc3RydWN0IHJhZHZfcGh5c2ljYWxfZGV2aWNlIHBoeXNpY2FsOwpzdGF0aWMgaW50IGNhbGxzLCByZXR1cm5fY29weSA9IDE7CnN0YXRpYyB2b2lkICpyYWR2X2J1ZmZlcl9tYXAodm9pZCAqd3MsIHN0cnVjdCByYWRlb25fd2luc3lzX2JvICpibykgeyAodm9pZCl3czsgcmV0dXJuIGJvLT5tYXA7IH0Kc3RhdGljIHN0cnVjdCByYWR2X3BoeXNpY2FsX2RldmljZSAqcmFkdl9kZXZpY2VfcGh5c2ljYWwoc3RydWN0IHJhZHZfZGV2aWNlICpkKSB7ICh2b2lkKWQ7IHJldHVybiAmcGh5c2ljYWw7IH0Kc3RhdGljIHN0cnVjdCBhY19zdXJmX2luZm8gcmFkdl9nZXRfYWNfc3VyZl9pbmZvKHN0cnVjdCByYWR2X2RldmljZSAqZCwgc3RydWN0IHJhZHZfaW1hZ2UgKmkpIHsgKHZvaWQpZDsodm9pZClpO3JldHVybiAoc3RydWN0IGFjX3N1cmZfaW5mbyl7MH07IH0Kc3RhdGljIHN0cnVjdCBhY19zdXJmYWNlX2NvcHlfcmVnaW9uIHJhZHZfZ2V0X3N1cmZhY2VfY29weV9yZWdpb24oc3RydWN0IHJhZHZfZGV2aWNlICpkLCBzdHJ1Y3QgcmFkdl9pbWFnZSAqaSwgdm9pZCAqcHRyLCB1aW50MzJfdCByb3csIHVpbnQzMl90IGgsIGNvbnN0IGludCAqc3ViLCBpbnQgb2ZmLCBpbnQgZXh0LCBpbnQgZmxhZ3MpIHsgKHZvaWQpZDsodm9pZClwdHI7KHZvaWQpcm93Oyh2b2lkKWg7KHZvaWQpc3ViOyh2b2lkKW9mZjsodm9pZClleHQ7KHZvaWQpZmxhZ3M7IHJldHVybiAoc3RydWN0IGFjX3N1cmZhY2VfY29weV9yZWdpb24pe2ktPmJpbmRpbmdzWzBdLmhvc3RfcHRyfTsgfQpzdGF0aWMgYm9vbCBhY19zdXJmYWNlX2NvcHlfbWVtX3RvX3N1cmZhY2Uodm9pZCAqYSwgY29uc3QgaW50ICpiLCBjb25zdCBzdHJ1Y3QgcmFkZW9uX3N1cmYgKmMsIGNvbnN0IHN0cnVjdCBhY19zdXJmX2luZm8gKmQsIGNvbnN0IHN0cnVjdCBhY19zdXJmYWNlX2NvcHlfcmVnaW9uICplKSB7ICh2b2lkKWE7KHZvaWQpYjsodm9pZCljOyh2b2lkKWQ7KHZvaWQpZTsgY2FsbHMrKzsgcmV0dXJuIHJldHVybl9jb3B5OyB9CnN0YXRpYyB2b2lkIGJpbmRfb2xkKHN0cnVjdCByYWR2X2RldmljZSAqZGV2aWNlLCBzdHJ1Y3QgcmFkdl9pbWFnZSAqaW1hZ2UsIHVuc2lnbmVkIGJpbmRfaWR4LCBzdHJ1Y3QgcmFkZW9uX3dpbnN5c19ibyAqYm8sIHNpemVfdCBvZmZzZXQpIHsKT0xECn0Kc3RhdGljIHZvaWQgYmluZF9uZXcoc3RydWN0IHJhZHZfZGV2aWNlICpkZXZpY2UsIHN0cnVjdCByYWR2X2ltYWdlICppbWFnZSwgdW5zaWduZWQgYmluZF9pZHgsIHN0cnVjdCByYWRlb25fd2luc3lzX2JvICpibywgc2l6ZV90IG9mZnNldCkgewpORVcKfQpFTlRSWQojZGVmaW5lIENIRUNLKGNvbmRpdGlvbiwgbWVzc2FnZSkgZG8geyBpZiAoIShjb25kaXRpb24pKSB7IHB1dHMoIkZBSUwgIiBtZXNzYWdlKTsgcmV0dXJuIDE7IH0gcHV0cygiUEFTUyAiIG1lc3NhZ2UpOyB9IHdoaWxlICgwKQppbnQgbWFpbih2b2lkKSB7CiBzdHJ1Y3QgcmFkdl9kZXZpY2UgZGV2PXswfTsgc3RydWN0IHJhZHZfaW1hZ2UgaW1hZ2U9ey52az17MX19OyBzdHJ1Y3QgcmFkZW9uX3dpbnN5c19ibyBibz17MH07CiBWa01lbW9yeVRvSW1hZ2VDb3B5IHJlZ2lvbj17MH07IFZrQ29weU1lbW9yeVRvSW1hZ2VJbmZvIGluZm89ey5kc3RJbWFnZT0maW1hZ2UsLnJlZ2lvbkNvdW50PTEsLnBSZWdpb25zPSZyZWdpb259OwogYmluZF9vbGQoJmRldiwmaW1hZ2UsMCwmYm8sMHhjMDAwMCk7IGNhbGxzPTA7CiBpbnQgb2xkPXJhZHZfQ29weU1lbW9yeVRvSW1hZ2VFWFQoJmRldiwmaW5mbyk7CiBDSEVDSyhvbGQ9PVZLX1NVQ0NFU1MgJiYgY2FsbHM9PTEsIm9yaWdpbmFsOiBmYWlsZWQgbWFwIHBsdXMgbm9uemVybyBvZmZzZXQgcmVhY2hlcyBzdHViIGNvcHkgKG5vIHJlYWwgd3JpdGUpIik7CiBiaW5kX25ldygmZGV2LCZpbWFnZSwwLCZibywweGMwMDAwKTsgY2FsbHM9MDsKIENIRUNLKHJhZHZfQ29weU1lbW9yeVRvSW1hZ2VFWFQoJmRldiwmaW5mbyk9PVZLX0VSUk9SX01FTU9SWV9NQVBfRkFJTEVEICYmIGNhbGxzPT0wLCJmaXhlZDogbWFwIGZhaWx1cmUgcmV0dXJucyBlcnJvciBiZWZvcmUgY29weSIpOwogYmluZF9uZXcoJmRldiwmaW1hZ2UsMCwmYm8sMCk7IGNhbGxzPTA7CiBDSEVDSyhyYWR2X0NvcHlNZW1vcnlUb0ltYWdlRVhUKCZkZXYsJmluZm8pPT1WS19FUlJPUl9NRU1PUllfTUFQX0ZBSUxFRCAmJiBjYWxscz09MCwiZml4ZWQ6IHplcm8gb2Zmc2V0IG1hcCBmYWlsdXJlIHJldHVybnMgZXJyb3IgYmVmb3JlIGNvcHkiKTsKIHVuc2lnbmVkIGNoYXIgYnVmZmVyWzEyOF09ezB9OyBiby5tYXA9YnVmZmVyOyBiaW5kX25ldygmZGV2LCZpbWFnZSwwLCZibywyNCk7IGNhbGxzPTA7CiBDSEVDSyhyYWR2X0NvcHlNZW1vcnlUb0ltYWdlRVhUKCZkZXYsJmluZm8pPT1WS19TVUNDRVNTICYmIGNhbGxzPT0xICYmIGltYWdlLmJpbmRpbmdzWzBdLmhvc3RfcHRyPT1idWZmZXIrMjQsImZpeGVkOiBzdWNjZXNzZnVsIG1hcCBpbnZva2VzIHN0dWIgY29weSB3aXRoIHZhbGlkIG9mZnNldCIpOwogY2FsbHM9MDsgcmV0dXJuX2NvcHk9MDsKIENIRUNLKHJhZHZfQ29weU1lbW9yeVRvSW1hZ2VFWFQoJmRldiwmaW5mbyk9PVZLX0VSUk9SX0lOSVRJQUxJWkFUSU9OX0ZBSUxFRCAmJiBjYWxscz09MSwiZml4ZWQ6IHN0dWIgY29weSBmYWlsdXJlIGlzIHByb3BhZ2F0ZWQiKTsKIHJldHVybiAwOwp9CicnJy5yZXBsYWNlKCdPTEQnLHNuaXBwZXQob3JpZykpLnJlcGxhY2UoJ05FVycsc25pcHBldChwYXRjaCkpLnJlcGxhY2UoJ0VOVFJZJyxlbnRyeSkKd2l0aCB0ZW1wZmlsZS5UZW1wb3JhcnlEaXJlY3RvcnkoKSBhcyB0OgogcD1QYXRoKHQpOyAocC8ndGVzdC5jJykud3JpdGVfdGV4dCh0ZW1wbGF0ZSkKIGZvciBvcHQgaW4gWyctTzAnLCctTzInXToKICBwcmludCgnLS0tJyxvcHQsZmx1c2g9VHJ1ZSkKICBzdWJwcm9jZXNzLnJ1bihbJ2NjJywnLXN0ZD1jMTEnLG9wdCwnLVdhbGwnLCctV2V4dHJhJywnLVdlcnJvcicsc3RyKHAvJ3Rlc3QuYycpLCctbycsc3RyKHAvJ3Rlc3QnKV0sY2hlY2s9VHJ1ZSkKICBzdWJwcm9jZXNzLnJ1bihbc3RyKHAvJ3Rlc3QnKV0sY2hlY2s9VHJ1ZSkKcHJpbnQoJ0xJTUlUOiByZWFsIGV4dHJhY3RlZCBSQURWIGVudHJ5IGFuZCBiaW5kIHN0YXRlbWVudHM7IFZ1bGthbi9CTy9BZGRybGliIGFyZSBzdHVicywgbm8gYWN0dWFsIHdyaXRlcyBvciBHUFUuJykK' | base64 -d > /tmp/stela-radv-model/test_radv_entry.py
+          mkdir -p output
+          python3 /tmp/stela-radv-model/test_mapping.py | tee output/radv-map-model-test.txt
+          python3 /tmp/stela-radv-model/test_radv_entry.py | tee output/radv-entry-model-test.txt
+      - name: Build experimental AMD EFI
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset STELA_RELEASE
+          cargo xtask boot build --release
+          echo "Mesa linked drivers:"
+          cat target/gpu/nvk/vulkan-drivers
+          grep -Fx amd target/gpu/nvk/vulkan-drivers
+          efi=target/boot/x86_64-unknown-uefi/release/stela-deploy.efi
+          test "$(head -c 2 "$efi")" = MZ
+          mkdir -p output
+          cp "$efi" output/stela.efi
+          sha256sum output/stela.efi | tee output/SHA256SUMS-EFI.txt
+          linked=target/boot/x86_64-unknown-uefi/release/stela.efi
+          test -f "$linked"
+          mkdir -p output/symbols
+          cp "$linked" output/symbols/stela-linked.efi
+          find target/boot/x86_64-unknown-uefi/release -type f -name '*.pdb' -print0 > /tmp/stela-pdb-list
+          python3 -c 'import pathlib,shutil; data=pathlib.Path("/tmp/stela-pdb-list").read_bytes().split(b"\0"); out=pathlib.Path("output/symbols/pdb"); [(out / pathlib.Path(p.decode()).relative_to("target/boot/x86_64-unknown-uefi/release")).parent.mkdir(parents=True,exist_ok=True) or shutil.copy2(p.decode(),out / pathlib.Path(p.decode()).relative_to("target/boot/x86_64-unknown-uefi/release")) for p in data if p]'
+          llvm-readobj --coff-debug-directory "$efi" > output/symbols/deploy-debug-directory.txt || true
+          llvm-readobj --coff-debug-directory "$linked" > output/symbols/linked-debug-directory.txt || true
+          echo 'Presence and matching PDB GUID/age must be checked.' > output/symbols/README.txt
+          (cd output/symbols && find . -type f -print0 | sort -z | xargs -0 sha256sum) > output/SHA256SUMS-SYMBOLS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta2-amd-radv-efi
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
